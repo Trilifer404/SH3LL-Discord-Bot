@@ -12,8 +12,6 @@
 [![Discord](https://img.shields.io/badge/Discord-Bot-5865F2?logo=discord&logoColor=white)](https://discord.com/oauth2/authorize?client_id=1547749970403270676&permissions=68608&integration_type=0&scope=bot+applications.commands)
 
 </div>
----
-
 ## 📖 Sobre
 
 SH3LL é um bot de Discord que roda uma LLM localmente via Ollama. O modelo e o histórico ficam locais; ferramentas de clima, câmbio, geolocalização e pesquisa fazem requisições a serviços externos. Combina tool calling sob demanda, memória persistente por usuário e canal em SQLite e uma base vetorial (RAG) com temas indexados da Wikipédia.
