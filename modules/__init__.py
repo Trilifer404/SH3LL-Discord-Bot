@@ -1,6 +1,6 @@
 import logging
 from .common import ToolError
-from . import clima, hora, geolocate, exchanger, wikisearch, websearch, conhecimento
+from . import clima, hora, geolocate, exchanger, wikisearch, websearch, conhecimento, pdf
 
 FERRAMENTAS = {
     "obter_clima": clima,
@@ -10,6 +10,7 @@ FERRAMENTAS = {
     "consultar_wikipedia": wikisearch,
     "buscar_web": websearch,
     "consultar_conhecimento": conhecimento,
+    "ler_pdf": pdf,
 }
 logger = logging.getLogger("sh3ll.tools")
 
@@ -26,29 +27,29 @@ def log_text(valor: object, limite: int = 160) -> str:
 def register_call(nome: str, argumentos: dict) -> None:
     if nome == "consultar_wikipedia":
         logger.info(
-            "Pesquisa na Wikipédia | tópico=%r | idioma=%s",
+            "wikisearch.py | Pesquisa na Wikipédia | tópico=%r | idioma=%s",
             log_text(argumentos.get("topico", "não informado")),
             argumentos.get("idioma", "pt"),
         )
     elif nome == "buscar_web":
         logger.info(
-            "Pesquisa na web | consulta=%r | máximo_resultados=%s",
+            "websearch.py | Pesquisa na web | consulta=%r | máximo_resultados=%s",
             log_text(argumentos.get("consulta", "não informada")),
             argumentos.get("max_resultados", 5),
         )
     elif nome == "consultar_conhecimento":
         logger.info(
-            "Consulta à base RAG | pergunta=%r",
+            "conhecimento.py | Consulta à base RAG | pergunta=%r",
             log_text(argumentos.get("pergunta", "não informada")),
         )
     elif nome == "geolocate":
         logger.info(
-            "Pesquisa de localização | cidade/localidade=%r",
+            "geolocate.py | Pesquisa de localização | cidade/localidade=%r",
             log_text(argumentos.get("cidade", "não informada")),
         )
     elif nome == "obter_clima":
         logger.info(
-            "Consulta de clima | latitude=%s | longitude=%s",
+            "clima.py | Consulta de clima | latitude=%s | longitude=%s",
             argumentos.get("latitude", "não informada"),
             argumentos.get("longitude", "não informada"),
         )

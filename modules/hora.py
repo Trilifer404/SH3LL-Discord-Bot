@@ -1,7 +1,7 @@
 from datetime import datetime
 
+# Data e hora no fuso local da máquina que roda o bot.
 def executar() -> str:
-    """Retorna a data e hora atual no fuso local."""
     return datetime.now().strftime("%d/%m/%Y %H:%M")
 
 SCHEMA = {

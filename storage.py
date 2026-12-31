@@ -18,7 +18,9 @@ def conectar() -> sqlite3.Connection:
     return con
 
 
-def _migrar_timestamps_legados(con: sqlite3.Connection) -> None:
+# Converte timestamps antigos no formato "dd/mm/aaaa hh:mm:ss" para ISO 8601 UTC.
+# Roda no start_db; registros que nem assim dão parse são deixados como estão.
+def migrar_timestamps_legados(con: sqlite3.Connection) -> None:
     linhas = con.execute(
         """
         SELECT id, timestamp FROM historico
@@ -66,7 +68,7 @@ def start_db() -> None:
             "CREATE INDEX IF NOT EXISTS idx_historico_user_channel_id "
             "ON historico(user_id, channel_id, id)"
         )
-        _migrar_timestamps_legados(con)
+        migrar_timestamps_legados(con)
 
 
 def serialize(mensagem: dict[str, Any]) -> tuple[str, str, str | None]:

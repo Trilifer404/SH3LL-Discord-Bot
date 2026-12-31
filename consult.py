@@ -4,18 +4,15 @@ from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.runnables import RunnablePassthrough
 
-PASTA_CHROMA = "./chroma_db"
-NOME_COLECAO = "wikipedia_subset"
-MODELO_EMBEDDING = "nomic-embed-text"
-MODELO_GERACAO = "granite4.2:8b"
+import config
 
 
 def responder(pergunta: str) -> str:
-    embeddings = OllamaEmbeddings(model=MODELO_EMBEDDING)
+    embeddings = OllamaEmbeddings(model=config.MODELO_EMBEDDING)
     vectorstore = Chroma(
-        collection_name=NOME_COLECAO,
+        collection_name=config.NOME_COLECAO,
         embedding_function=embeddings,
-        persist_directory=PASTA_CHROMA,
+        persist_directory=config.PASTA_CHROMA,
     )
 
     retriever = vectorstore.as_retriever(
@@ -23,7 +20,7 @@ def responder(pergunta: str) -> str:
         search_kwargs={"k": 8, "fetch_k": 20, "lambda_mult": 0.5},
     )
 
-    llm = ChatOllama(model=MODELO_GERACAO, temperature=0.2)
+    llm = ChatOllama(model=config.MODELO_GERACAO, temperature=0.2)
 
     prompt = ChatPromptTemplate.from_template(
         "Responda à pergunta usando EXCLUSIVAMENTE o contexto abaixo.\n\n"
@@ -58,6 +55,9 @@ def responder(pergunta: str) -> str:
 
 
 if __name__ == "__main__":
+    # Precisa dos dois: embeddings para recuperar e um modelo para sintetizar.
+    config.exigir("SH3LL_EMBEDDING_MODEL", "SH3LL_MODEL")
+
     while True:
         pergunta = input("\nPergunta: ").strip()
         if not pergunta:

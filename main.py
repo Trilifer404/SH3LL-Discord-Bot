@@ -1,32 +1,33 @@
 import asyncio
 import logging
-import os
 from datetime import datetime
-from dotenv import load_dotenv
 from pathlib import Path
 
-load_dotenv(dotenv_path=Path(__file__).parent / ".env")
+import discord
 
+import config
+import modules
+import storage
 from logging_config import configure_logging
+from llm import get_response, reset_historico, reload_modules, verificar_ollama
+from modules.common import ToolError
+from modules import pdf
 
+# config carrega o .env; precisa vir antes de configure_logging ler SH3LL_LOG_LEVEL.
 configure_logging()
 
-from llm import get_response, reset_historico, reload_modules
-import modules
-import discord
-import storage
-
 logger = logging.getLogger("sh3ll.main")
-
-TOKEN = os.getenv("DISCORD_TOKEN")
-OWNER = 795763724970754119
 
 intents = discord.Intents.default()
 intents.message_content = True
 client = discord.Client(intents=intents)
 
+# Cada mensagem dispara uma inferência local. Sem este teto, N usuários simultâneos
+# abririam N threads contra um Ollama que só consegue processar uma por vez.
+SEMAFORO_INFERENCIA = asyncio.Semaphore(2)
 
-def dividir_mensagem(texto: str, limite: int = 2000) -> list[str]:
+
+def dividir_mensagem(texto: str, limite: int = config.LIMITE_MENSAGEM_DISCORD) -> list[str]:
     if len(texto) <= limite:
         return [texto]
 
@@ -37,7 +38,9 @@ def dividir_mensagem(texto: str, limite: int = 2000) -> list[str]:
             corte = texto.rfind("\n", 0, limite)
         if corte == -1:
             corte = texto.rfind(" ", 0, limite)
-        if corte == -1:
+        # corte <= 0 (texto já começa com quebra) emitiria uma parte vazia, que o
+        # Discord rejeita com HTTPException; cai no corte duro para garantir progresso.
+        if corte <= 0:
             corte = limite
 
         partes.append(texto[:corte].rstrip())
@@ -48,16 +51,14 @@ def dividir_mensagem(texto: str, limite: int = 2000) -> list[str]:
 
     return partes
 
-EXTENSOES_TEXTO = (".txt", ".md", ".log", ".csv", ".py", ".json")
-TAMANHO_MAX_ANEXO = 200_000
 
 async def extract_asset(attachments) -> str:
     for anexo in attachments:
         nome = anexo.filename.lower()
-        if not nome.endswith(EXTENSOES_TEXTO):
+        if not nome.endswith(config.EXTENSOES_TEXTO):
             continue
 
-        if anexo.size > TAMANHO_MAX_ANEXO:
+        if anexo.size > config.MAX_ANEXO_TEXTO_BYTES:
             logger.warning(
                 "Anexo muito grande: %s (%d bytes)", anexo.filename, anexo.size
             )
@@ -75,6 +76,32 @@ async def extract_asset(attachments) -> str:
     return ""
 
 
+# Devolve (bytes_do_pdf, nome) ou (b"", "") quando não há PDF aproveitável.
+# Anexos acima do limite são ignorados com aviso, não derrubam a mensagem.
+async def extract_pdf_attachment(attachments) -> tuple[bytes, str]:
+    for anexo in attachments:
+        nome = anexo.filename.lower()
+        if not nome.endswith(config.EXTENSOES_PDF):
+            continue
+
+        if anexo.size > config.MAX_PDF_BYTES:
+            logger.warning(
+                "PDF muito grande: %s (%d bytes)", anexo.filename, anexo.size
+            )
+            continue
+
+        try:
+            dados = await anexo.read()
+            logger.info(
+                "PDF detectado | arquivo=%s | tamanho=%d bytes", anexo.filename, anexo.size
+            )
+            return dados, anexo.filename
+        except Exception as e:
+            logger.warning("Falha ao ler PDF %s: %s", anexo.filename, e)
+
+    return b"", ""
+
+
 
 @client.event
 async def on_ready():
@@ -82,19 +109,36 @@ async def on_ready():
         activity=discord.Streaming(
             name="Modular e preciso.",
             url="https://www.twitch.tv/trilifer"))
+
+    llm_ok = await asyncio.to_thread(verificar_ollama)
+    base_chroma = Path(config.PASTA_CHROMA)
+    base_ok = base_chroma.is_dir() and any(base_chroma.iterdir())
+
+    def linha(rotulo: str, ok: bool, detalhe: str) -> str:
+        marca = "OK " if ok else "!! "
+        return f"      [{marca}] {rotulo:<20} ......... {detalhe}"
+
     print(r"""
       ┌──────────────────────────────────────────────┐
       │  S H 3 L L   ::   I N I T I A L I Z I N G    │
-      └──────────────────────────────────────────────┘
-      [OK] LLM local           ......... conectado
-      [OK] Módulos             ......... 7 registrados
-      [OK] Base vetorial       ......... pronta
-      [OK] Gateway Discord     ......... online
-      ──────────────────────────────────────────────
-    """)
+      └──────────────────────────────────────────────┘""")
+    print(linha("LLM local", llm_ok, config.OLLAMA_MODEL if llm_ok else "OFFLINE"))
+    camadas = "auto" if config.OLLAMA_NUM_GPU is None else str(config.OLLAMA_NUM_GPU)
+    raciocinio = "ligado" if config.OLLAMA_THINK else "desligado"
+    print(linha(
+        "Inferência",
+        True,
+        f"ctx={config.OLLAMA_NUM_CTX} | camadas={camadas} | raciocínio={raciocinio}",
+    ))
+    print(linha("Módulos", True, f"{len(modules.FERRAMENTAS)} registrados"))
+    print(linha("Base vetorial", base_ok, "presente" if base_ok else "ausente (rode indexer.py)"))
+    print(linha("Gateway Discord", True, "online"))
+    print("      ──────────────────────────────────────────────")
     print(f"  Sessão iniciada em {datetime.now().strftime('%d/%m/%Y às %H:%M:%S')}")
     print(f"  Conectado como {client.user}")
     print(f"  Servidores: {len(client.guilds)}")
+    if not config.OWNER_IDS:
+        print("  Aviso: OWNER_IDS não configurado — $reload ficará indisponível.")
     print()
 
 
@@ -109,6 +153,9 @@ async def on_message(message):
     channel_id = message.channel.id if message.guild is not None else None
 
 
+
+    # Verifica se há PDF anexado na mensagem
+    pdf_bytes, pdf_nome = await extract_pdf_attachment(message.attachments)
 
     if message.guild is None:
         prompt = message.content.strip()
@@ -147,6 +194,34 @@ async def on_message(message):
     else:
         return
 
+    # Se há PDF anexado, extrai o texto e injeta no prompt
+    if pdf_bytes:
+        try:
+            pdf_texto = await asyncio.to_thread(pdf.extrair_texto_dados, pdf_bytes)
+        except ToolError as e:
+            logger.info("PDF rejeitado | arquivo=%s | motivo=%s", pdf_nome, e)
+            await message.channel.send(f"Não foi possível ler o PDF '{pdf_nome}': {e}")
+            return
+        except Exception as e:
+            logger.exception("Falha inesperada ao extrair texto do PDF %s", pdf_nome)
+            await message.channel.send(f"Não foi possível ler o PDF '{pdf_nome}': {e}")
+            return
+
+        logger.info(
+            "PDF extraído | arquivo=%s | usuário=%s | texto=%d chars",
+            pdf_nome, message.author.id, len(pdf_texto)
+        )
+
+        prompt = (
+            f"O usuário enviou um PDF chamado '{pdf_nome}'. "
+            f"O conteúdo extraído do PDF é:\n\n"
+            f"--- INÍCIO DO PDF ---\n"
+            f"{pdf_texto}\n"
+            f"--- FIM DO PDF ---\n\n"
+            f"Com base no conteúdo do PDF acima, responda à solicitação do usuário.\n\n"
+            f"Solicitação: {prompt}"
+        )
+
     if not prompt:
         return
 
@@ -159,14 +234,14 @@ async def on_message(message):
         return
 
     if comando and comando[0] in ("$reload", "reload"):
-        if message.author.id != OWNER:
+        if message.author.id not in config.OWNER_IDS:
             await message.channel.send("Comando restrito ao proprietário.")
             return
         result = reload_modules()
         await message.channel.send(result)
         return
 
-    async with message.channel.typing():
+    async with message.channel.typing(), SEMAFORO_INFERENCIA:
         logger.info(
             "Enviando prompt ao modelo | usuário=%s | canal=%s | caracteres=%d",
             message.author.id,
@@ -185,5 +260,6 @@ async def on_message(message):
 
 
 if __name__ == "__main__":
+    config.exigir("DISCORD_TOKEN", "SH3LL_MODEL")
     storage.start_db()
-    client.run(TOKEN)
+    client.run(config.DISCORD_TOKEN)

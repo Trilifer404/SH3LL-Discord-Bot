@@ -1,4 +1,3 @@
-import pytest
 from main import dividir_mensagem
 
 
@@ -68,3 +67,14 @@ def test_multiplas_partes():
     partes = dividir_mensagem(texto)
     assert len(partes) == 5
     assert sum(len(p) for p in partes) == 10_000
+
+
+def test_quebra_inicial_nao_gera_parte_vazia():
+    # Discord rejeita mensagem vazia com HTTPException; o corte em índice 0
+    # produzia uma parte "" antes da correção.
+    texto = "\n\n" + "a" * 3000
+    partes = dividir_mensagem(texto)
+
+    assert all(parte for parte in partes)
+    assert all(len(parte) <= 2000 for parte in partes)
+    assert sum(len(p.lstrip("\n")) for p in partes) == 3000

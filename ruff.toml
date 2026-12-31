@@ -1,0 +1,13 @@
+# Lint focado em defeitos reais, não em estilo.
+# E4/E7/E9 = erros de pycodestyle que indicam código quebrado
+# F        = pyflakes (nomes indefinidos, imports não usados, etc.)
+# W        = avisos de pycodestyle
+# Regras opinativas (ordem de imports, `except Exception`, datetime.UTC) ficam
+# de propósito fora: gerariam ruído sem apontar bug.
+target-version = "py312"
+line-length = 120
+
+exclude = [".venv", "chroma_db", "__pycache__", ".pytest_cache"]
+
+[lint]
+select = ["E4", "E7", "E9", "F", "W"]
